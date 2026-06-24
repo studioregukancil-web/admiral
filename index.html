@@ -6,6 +6,8 @@
 <title>Regu Kancil Studio</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-database-compat.js"></script>
 <style>
 :root{--sb:#1e1b4b;--sbt:#c7d2fe;--sbh:#312e81;--sba:#4338ca;--acc:#4338ca;--bg:#f0f2f8;--wh:#fff;--tx:#1e293b;--mu:#94a3b8;--bd:#e2e8f0;--ok:#059669;--warn:#d97706;--err:#dc2626}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -161,8 +163,65 @@ let S={clients:[],members:[],projects:[],meetings:[],invoices:[],slipHistory:[],
   _pm:new Date().getMonth(),_py:new Date().getFullYear()};
 let _role='',_page='beranda',_prjTab='pending',_selRole='';
 
-function save(){try{localStorage.setItem('regu-kancil-v1',JSON.stringify(S));}catch(e){}}
-function load(){try{const d=localStorage.getItem('regu-kancil-v1');if(d){const p=JSON.parse(d);S=Object.assign(S,p);}if(S._pm===undefined)S._pm=new Date().getMonth();if(S._py===undefined)S._py=new Date().getFullYear();if(!S.cfg.pins)S.cfg.pins={ceo:'1234',produksi:'5678',keuangan:'9012'};}catch(e){}}
+// FIREBASE SETUP
+const firebaseConfig = {
+  apiKey: "AIzaSyDNqylgazxUdiMpt2BUS5_NfEgkLDIDRXw",
+  authDomain: "kancil-admiral.firebaseapp.com",
+  databaseURL: "https://kancil-admiral-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "kancil-admiral",
+  storageBucket: "kancil-admiral.firebasestorage.app",
+  messagingSenderId: "74486045472",
+  appId: "1:74486045472:web:beaa8de5b8408e18de5545"
+};
+let _fbApp=null,_fbRef=null,_fbReady=false,_fbSaving=false,_fbSaveTimer=null,_fbLastLocalSave='';
+function initFirebase(){
+  try{
+    _fbApp=firebase.initializeApp(firebaseConfig);
+    _fbRef=firebase.database().ref('regu-kancil-data');
+    _fbRef.on('value',snap=>{
+      const remote=snap.val();
+      if(remote){
+        const remoteStr=JSON.stringify(remote);
+        if(remoteStr===_fbLastLocalSave)return;
+        S=Object.assign(S,remote);
+        if(S._pm===undefined)S._pm=new Date().getMonth();
+        if(S._py===undefined)S._py=new Date().getFullYear();
+        if(!S.cfg.pins)S.cfg.pins={ceo:'1234',produksi:'5678',keuangan:'9012'};
+        localStorage.setItem('regu-kancil-v1',JSON.stringify(S));
+        _fbReady=true;
+        setFbStatus('online');
+        if(document.getElementById('app')&&document.getElementById('app').style.display!=='none')render();
+      }else{
+        _fbReady=true;
+        setFbStatus('online');
+        pushToFirebase();
+      }
+    },err=>{console.error('Firebase error:',err);setFbStatus('offline');});
+    firebase.database().ref('.info/connected').on('value',snap=>{
+      setFbStatus(snap.val()?'online':'offline');
+    });
+  }catch(e){console.error('Firebase init gagal:',e);setFbStatus('offline');}
+}
+function setFbStatus(status){
+  const el=document.getElementById('fb-status');
+  if(!el)return;
+  if(status==='online'){el.innerHTML='<i class="ti ti-cloud-check"></i> Online';el.style.color='#34d399';}
+  else if(status==='syncing'){el.innerHTML='<i class="ti ti-cloud-upload"></i> Menyimpan...';el.style.color='#fbbf24';}
+  else{el.innerHTML='<i class="ti ti-cloud-off"></i> Offline (lokal saja)';el.style.color='#fca5a5';}
+}
+function pushToFirebase(){
+  if(!_fbRef)return;
+  setFbStatus('syncing');
+  clearTimeout(_fbSaveTimer);
+  _fbSaveTimer=setTimeout(()=>{
+    const str=JSON.stringify(S);
+    _fbLastLocalSave=str;
+    _fbRef.set(S).then(()=>{setFbStatus('online');}).catch(e=>{console.error('Gagal sync ke Firebase:',e);setFbStatus('offline');});
+  },400);
+}
+
+function save(){try{localStorage.setItem('regu-kancil-v1',JSON.stringify(S));}catch(e){}pushToFirebase();}
+function load(){try{const d=localStorage.getItem('regu-kancil-v1');if(d){const p=JSON.parse(d);S=Object.assign(S,p);}if(S._pm===undefined)S._pm=new Date().getMonth();if(S._py===undefined)S._py=new Date().getFullYear();if(!S.cfg.pins)S.cfg.pins={ceo:'1234',produksi:'5678',keuangan:'9012'};}catch(e){}initFirebase();}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
 function fmt(n){return 'Rp\u00a0'+Math.round(n||0).toLocaleString('id-ID');}
 function fmtDate(s){if(!s)return'-';try{const d=new Date(s+'T00:00:00');return d.toLocaleDateString('id-ID',{day:'2-digit',month:'short',year:'numeric'});}catch(e){return s;}}
@@ -188,7 +247,7 @@ function renderSidebar(){
   const nav=NAV[_role]||[];const p=pc();
   const bLogo=S.cfg.logo?`<div class="sb-logo"><img src="${S.cfg.logo}"></div>`:`<div class="sb-logo"><i class="ti ti-paw"></i></div>`;
   const items=nav.map(n=>{const badge=(n.badge==='pc'&&p>0)?`<span class="ni-badge">${p}</span>`:'';return`<div class="ni${_page===n.id?' active':''}" onclick="_page='${n.id}';render()"><i class="ti ${n.icon}"></i>${n.lbl}${badge}</div>`;}).join('');
-  document.getElementById('sidebar').innerHTML=`<div class="sb-brand">${bLogo}<div class="sb-name">${esc(S.cfg.companyName||'Regu Kancil Studio')}</div></div><div class="nav-menu">${items}</div><div class="sb-bottom"><div class="role-badge">${ROLE_LBL[_role]||_role}</div><button class="btn-logout" onclick="doLogout()"><i class="ti ti-logout"></i> Keluar</button></div>`;}
+  document.getElementById('sidebar').innerHTML=`<div class="sb-brand">${bLogo}<div class="sb-name">${esc(S.cfg.companyName||'Regu Kancil Studio')}</div></div><div class="nav-menu">${items}</div><div class="sb-bottom"><div id="fb-status" style="font-size:10px;text-align:center;margin-bottom:8px;font-weight:700"><i class="ti ti-cloud"></i> Menghubungkan...</div><div class="role-badge">${ROLE_LBL[_role]||_role}</div><button class="btn-logout" onclick="doLogout()"><i class="ti ti-logout"></i> Keluar</button></div>`;}
 
 // MODAL
 function openModal(html,large=false){document.getElementById('modal-box').className='modal'+(large?' lg':'');document.getElementById('modal-box').innerHTML=html;document.getElementById('modal-bg').style.display='flex';}
